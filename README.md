@@ -1,7 +1,7 @@
 # PopUP-ChatGPT
 Copies selected text and sends it to ChatGPT with automatic insertion. 
 
-Vibe Coded may have some visual or technical bugs.
+May have some visual or technical bugs.
 
 ReadMe_RU: https://telegra.ph/PopUP-ChatGPT-ustanovka-i-ispolzovanie-06-23
 

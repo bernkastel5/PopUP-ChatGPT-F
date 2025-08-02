@@ -39,116 +39,122 @@ function buildPrompt(selectedWord, sentence, settings = {}, checkboxes = {}) {
     .trim();
 }
 
-function copyToClipboard(tabId, text) {
-  chrome.scripting.executeScript({
-    target: { tabId },
-    func: (text) => {
-      navigator.clipboard.writeText(text).catch(() => {
-        const textarea = document.createElement('textarea');
-        textarea.value = text;
-        document.body.appendChild(textarea);
-        textarea.select();
-        document.execCommand('copy');
-        textarea.remove();
-      });
-    },
-    args: [text]
-  }, () => {
-    if (chrome.runtime.lastError) {
-      console.error('Error copying text:', chrome.runtime.lastError);
-    }
-  });
+// Заменяем chrome.* на browser.* и используем async/await для большей чистоты
+async function copyToClipboard(tabId, text) {
+  try {
+    await browser.scripting.executeScript({
+      target: { tabId },
+      func: (textToCopy) => {
+        navigator.clipboard.writeText(textToCopy).catch(() => {
+          const textarea = document.createElement('textarea');
+          textarea.value = textToCopy;
+          document.body.appendChild(textarea);
+          textarea.select();
+          document.execCommand('copy');
+          textarea.remove();
+        });
+      },
+      args: [text]
+    });
+  } catch (error) {
+    console.error('Error copying text:', error);
+  }
 }
 
-function insertAndSendText(tabId, text, callback) {
-  chrome.scripting.executeScript({
-    target: { tabId },
-    func: (text) => {
-      return new Promise((resolve) => {
-        const MAX_RETRIES = 30;
-        const RETRY_DELAY = 500;
-        let retries = 0;
+// Заменяем chrome.* на browser.* и немного рефакторим на async/await
+async function insertAndSendText(tabId, text, callback) {
+  try {
+    const results = await browser.scripting.executeScript({
+      target: { tabId },
+      func: (textToInsert) => {
+        return new Promise((resolve) => {
+          const MAX_RETRIES = 30;
+          const RETRY_DELAY = 500;
+          let retries = 0;
 
-        function attemptInsert() {
-          const loginFields = document.querySelector('input[name="username"], input[type="password"]');
-          if (loginFields) {
-            resolve({ error: 'Authorization required in the chat service.' });
-            return;
-          }
-
-          const selectors = [
-            'textarea',
-            'textarea[data-testid="chat-input"]',
-            'textarea#prompt-textarea',
-            '[contenteditable="true"]'
-          ];
-          const input = selectors.map(s => document.querySelector(s)).find(Boolean);
-
-          if (!input) {
-            if (retries >= MAX_RETRIES) {
-              resolve({ error: 'Input field not found after multiple attempts.' });
+          function attemptInsert() {
+            const loginFields = document.querySelector('input[name="username"], input[type="password"]');
+            if (loginFields) {
+              resolve({ error: 'Authorization required in the chat service.' });
               return;
             }
-            retries++;
-            setTimeout(attemptInsert, RETRY_DELAY);
-            return;
-          }
 
-          try {
-            input.focus();
-            input.value = '';
-            document.execCommand('insertText', false, text);
-            input.dispatchEvent(new InputEvent('input', { bubbles: true }));
-            input.dispatchEvent(new Event('change', { bubbles: true }));
+            const selectors = [
+              'textarea',
+              'textarea[data-testid="chat-input"]',
+              'textarea#prompt-textarea',
+              '[contenteditable="true"]'
+            ];
+            const input = selectors.map(s => document.querySelector(s)).find(Boolean);
 
-            const sendButton = document.querySelector('button[data-testid="send-button"]') ||
-              Array.from(document.querySelectorAll('button')).find(b => 
-                b.textContent.includes('➤') || b.textContent.includes('Send')
-              );
-
-            if (sendButton) {
-              setTimeout(() => {
-                sendButton.click();
-                resolve({ success: true });
-              }, 500);
-            } else {
-              input.dispatchEvent(new KeyboardEvent('keydown', { 
-                key: 'Enter', 
-                code: 'Enter',
-                keyCode: 13,
-                which: 13,
-                bubbles: true 
-              }));
-              resolve({ success: true });
+            if (!input) {
+              if (retries >= MAX_RETRIES) {
+                resolve({ error: 'Input field not found after multiple attempts.' });
+                return;
+              }
+              retries++;
+              setTimeout(attemptInsert, RETRY_DELAY);
+              return;
             }
-          } catch (error) {
-            resolve({ error: `Insert error: ${error.message}` });
-          }
-        }
 
-        attemptInsert();
-      });
-    },
-    args: [text]
-  }).then((results) => {
+            try {
+              input.focus();
+              if (input.isContentEditable) {
+                input.textContent = textToInsert;
+              } else {
+                input.value = textToInsert;
+              }
+              
+              input.dispatchEvent(new InputEvent('input', { bubbles: true, composed: true }));
+              input.dispatchEvent(new Event('change', { bubbles: true }));
+
+              const sendButton = document.querySelector('button[data-testid="send-button"], button > svg.text-white');
+              
+              if (sendButton) {
+                setTimeout(() => {
+                  sendButton.click();
+                  resolve({ success: true });
+                }, 500);
+              } else {
+                input.dispatchEvent(new KeyboardEvent('keydown', {
+                  key: 'Enter',
+                  code: 'Enter',
+                  keyCode: 13,
+                  which: 13,
+                  bubbles: true,
+                  composed: true
+                }));
+                resolve({ success: true });
+              }
+            } catch (error) {
+              resolve({ error: `Insert error: ${error.message}` });
+            }
+          }
+          attemptInsert();
+        });
+      },
+      args: [text]
+    });
+
     if (results?.[0]?.result?.error) {
-      chrome.notifications.create({
+      browser.notifications.create({
         type: 'basic',
         title: 'Error',
         message: results[0].result.error,
         iconUrl: 'icons/icon48.png'
       });
     }
-    if (callback) callback();
-  }).catch((error) => {
+  } catch (error) {
     console.error('Script execution error:', error);
+  } finally {
     if (callback) callback();
-  });
+  }
 }
 
+// Все API chrome.* заменены на browser.*
 async function openOrReusePopupWithText(text) {
   try {
-    const data = await chrome.storage.sync.get([
+    const data = await browser.storage.sync.get([
       'selectedService', 
       'deepseekCustomUrl',
       'chatgptCustomUrl',
@@ -168,7 +174,7 @@ async function openOrReusePopupWithText(text) {
     
     const serviceUrl = serviceUrls[selectedService];
     
-    const tabs = await chrome.tabs.query({});
+    const tabs = await browser.tabs.query({});
     const existingTab = tabs.find(tab => 
       tab.url && tab.url.startsWith(serviceUrl)
     );
@@ -177,8 +183,8 @@ async function openOrReusePopupWithText(text) {
       popupTabId = existingTab.id;
       popupWindowId = existingTab.windowId;
 
-      await chrome.windows.update(popupWindowId, { focused: true });
-      await chrome.tabs.update(popupTabId, { active: true });
+      await browser.windows.update(popupWindowId, { focused: true });
+      await browser.tabs.update(popupTabId, { active: true });
       
       setTimeout(() => insertAndSendText(popupTabId, text), 300);
     } else {
@@ -186,7 +192,7 @@ async function openOrReusePopupWithText(text) {
     }
   } catch (error) {
     console.error('Error opening/reusing window:', error);
-    chrome.notifications.create({
+    browser.notifications.create({
       type: 'basic',
       title: 'Error',
       message: 'Failed to open chat',
@@ -195,42 +201,48 @@ async function openOrReusePopupWithText(text) {
   }
 }
 
-function createNewPopupWindow(text, serviceUrl) {
-  chrome.windows.create({
-    url: serviceUrl,
-    type: 'popup',
-    width: 800,
-    height: 600,
-    left: 100,
-    top: 100
-  }, (newWindow) => {
+async function createNewPopupWindow(text, serviceUrl) {
+  try {
+    const newWindow = await browser.windows.create({
+      url: serviceUrl,
+      type: 'popup',
+      width: 800,
+      height: 600,
+      left: 100,
+      top: 100
+    });
+
     if (!newWindow?.tabs?.[0]) {
-      chrome.notifications.create({
-        type: 'basic',
-        title: 'Error',
-        message: 'Failed to open chat window.',
-        iconUrl: 'icons/icon48.png'
-      });
-      return;
+      throw new Error('Failed to open chat window.');
     }
 
     popupWindowId = newWindow.id;
     popupTabId = newWindow.tabs[0].id;
 
-    const onTabUpdated = (tabId, changeInfo) => {
-      if (tabId === popupTabId && changeInfo.status === 'complete') {
+    const onTabUpdated = (tabId, changeInfo, tab) => {
+      if (tabId === popupTabId && changeInfo.status === 'complete' && tab.url.startsWith('http')) {
         insertAndSendText(tabId, text);
-        chrome.tabs.onUpdated.removeListener(onTabUpdated);
+        browser.tabs.onUpdated.removeListener(onTabUpdated);
       }
     };
 
-    chrome.tabs.onUpdated.addListener(onTabUpdated);
-  });
+    browser.tabs.onUpdated.addListener(onTabUpdated);
+
+  } catch (error) {
+      console.error(error);
+      browser.notifications.create({
+        type: 'basic',
+        title: 'Error',
+        message: error.message,
+        iconUrl: 'icons/icon48.png'
+      });
+  }
 }
 
+// Замена chrome.* на browser.*
 async function handleSelectedWord(tabId, selectedWord) {
   try {
-    const [result] = await chrome.scripting.executeScript({
+    const [result] = await browser.scripting.executeScript({
       target: { tabId },
       args: [selectedWord],
       func: (word) => {
@@ -261,9 +273,9 @@ async function handleSelectedWord(tabId, selectedWord) {
           .filter(s => s.length > 0);
 
         if (sentences.some(s => s.length > 500)) {
-          sentences = fullText.split(/\n+/)
-            .map(s => s.trim())
-            .filter(s => s.length > 0);
+            sentences = fullText.split(/\n+/)
+                .map(s => s.trim())
+                .filter(s => s.length > 0);
         }
 
         for (const sentence of sentences) {
@@ -274,7 +286,6 @@ async function handleSelectedWord(tabId, selectedWord) {
             };
           }
         }
-
         return { sentence: fullText || word };
       }
     });
@@ -284,7 +295,7 @@ async function handleSelectedWord(tabId, selectedWord) {
     }
 
     const sentence = result?.result?.sentence || selectedWord;
-    const storageData = await chrome.storage.sync.get([
+    const storageData = await browser.storage.sync.get([
       'customPrompt',
       'checkboxStates',
       'promptRemoveWord',
@@ -311,7 +322,7 @@ async function handleSelectedWord(tabId, selectedWord) {
 
   } catch (error) {
     console.error('Error processing selected word:', error);
-    chrome.notifications.create({
+    browser.notifications.create({
       type: 'basic',
       title: 'Error',
       message: error.message || 'Failed to process selection',
@@ -320,7 +331,8 @@ async function handleSelectedWord(tabId, selectedWord) {
   }
 }
 
-chrome.runtime.onInstalled.addListener(async () => {
+// Замена chrome.* на browser.*
+browser.runtime.onInstalled.addListener(async (details) => {
   const defaults = {
     customPrompt: defaultPrompt,
     checkboxStates: { 
@@ -339,27 +351,27 @@ chrome.runtime.onInstalled.addListener(async () => {
     chatgptCustomUrl: '',
     anotherCustomUrl: ''
   };
-
-  const currentData = await chrome.storage.sync.get(Object.keys(defaults));
-  const needsUpdate = Object.keys(defaults).some(key => currentData[key] === undefined);
-
-  if (needsUpdate) {
-    await chrome.storage.sync.set(defaults);
+  
+  // Установка значений по-умолчанию при первой установке
+  if (details.reason === 'install') {
+    await browser.storage.sync.set(defaults);
   }
-
-  chrome.contextMenus.create({
+  
+  // Создание контекстного меню
+  browser.contextMenus.create({
     id: "copySelectedWordAndSentence",
-    title: "Analyze with ChatGPT",
+    title: "Analyze with AI", // Можно поменять название
     contexts: ["selection"]
   });
 });
 
-chrome.contextMenus.onClicked.addListener((info, tab) => {
+// Замена chrome.* на browser.*
+browser.contextMenus.onClicked.addListener((info, tab) => {
   if (info.menuItemId !== "copySelectedWordAndSentence" || !tab?.id) return;
   
   const selectedWord = info.selectionText?.trim();
   if (!selectedWord) {
-    chrome.notifications.create({
+    browser.notifications.create({
       type: 'basic',
       title: 'Error',
       message: 'No text selected.',
@@ -371,49 +383,48 @@ chrome.contextMenus.onClicked.addListener((info, tab) => {
   handleSelectedWord(tab.id, selectedWord);
 });
 
-chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+browser.runtime.onMessage.addListener(async (message, sender) => {
   if (message.action === 'selectedText') {
     const selectedWord = message.text?.trim();
     const sentence = message.sentence?.trim();
 
     if (!selectedWord) {
-      sendResponse({ error: 'No text selected' });
-      return;
+      return Promise.resolve({ error: 'No text selected' });
     }
 
-    chrome.storage.sync.get([
+    const data = await browser.storage.sync.get([
       'customPrompt',
       'checkboxStates',
       'promptRemoveWord',
       'promptRemoveSentence',
       'promptExplainSentence',
       'promptExplainText'
-    ], (data) => {
-      const prompt = buildPrompt(
-        selectedWord, 
-        sentence, 
-        {
-          customPrompt: data.customPrompt,
-          promptRemoveWord: data.promptRemoveWord,
-          promptRemoveSentence: data.promptRemoveSentence,
-          promptExplainSentence: data.promptExplainSentence || defaultPromptExplainSentence,
-          promptExplainText: data.promptExplainText || defaultPromptExplainText
-        }, 
-        data.checkboxStates || {}
-      );
+    ]);
+      
+    const prompt = buildPrompt(
+      selectedWord, 
+      sentence, 
+      {
+        customPrompt: data.customPrompt,
+        promptRemoveWord: data.promptRemoveWord,
+        promptRemoveSentence: data.promptRemoveSentence,
+        promptExplainSentence: data.promptExplainSentence || defaultPromptExplainSentence,
+        promptExplainText: data.promptExplainText || defaultPromptExplainText
+      }, 
+      data.checkboxStates || {}
+    );
 
-      if (sender.tab?.id) {
-        copyToClipboard(sender.tab.id, prompt);
-        openOrReusePopupWithText(prompt);
-      }
-      sendResponse({ prompt });
-    });
-
-    return true;
+    if (sender.tab?.id) {
+      await copyToClipboard(sender.tab.id, prompt);
+      await openOrReusePopupWithText(prompt);
+    }
+    
+    return Promise.resolve({ prompt });
   }
 });
 
-chrome.windows.onRemoved.addListener(windowId => {
+// Замена chrome.* на browser.*
+browser.windows.onRemoved.addListener(windowId => {
   if (windowId === popupWindowId) {
     popupWindowId = null;
     popupTabId = null;

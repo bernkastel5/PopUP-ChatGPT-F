@@ -45,26 +45,30 @@ function createFloatingButton() {
   document.body.appendChild(floatingBtn);
   document.body.appendChild(menuBtn);
 
-  floatingBtn.addEventListener('click', () => {
+  floatingBtn.addEventListener('click', async () => {
     const selection = window.getSelection();
     const text = selection?.toString().trim();
     if (!text) return;
 
     const sentence = findSentenceContainingWord(text);
 
-    chrome.runtime.sendMessage({
-      action: 'selectedText',
-      text: text,
-      sentence: sentence
-    }, (response) => {
-      if (chrome.runtime.lastError) {
-        console.error('Ошибка отправки сообщения:', chrome.runtime.lastError);
-      } else if (response?.error) {
+    try {
+      // Заменяем chrome.runtime.sendMessage с колбэком на await browser.runtime.sendMessage
+      const response = await browser.runtime.sendMessage({
+        action: 'selectedText',
+        text: text,
+        sentence: sentence
+      });
+
+      if (response?.error) {
         console.error('Ошибка от background:', response.error);
       } else {
         console.log('Текст отправлен в background успешно');
       }
-    });
+    } catch (error) {
+      // Ошибки, которые раньше попадали в lastError, теперь ловятся в catch
+      console.error('Ошибка отправки сообщения:', error);
+    }
 
     hideFloatingButton();
     hideFloatingMenu();
@@ -118,7 +122,7 @@ function findSentenceContainingWord(word) {
   return fullText || word;
 }
 
-function createFloatingMenu() {
+async function createFloatingMenu() {
   if (floatingMenu) return;
 
   floatingMenu = document.createElement('div');
@@ -158,12 +162,17 @@ function createFloatingMenu() {
   const chkRemoveSentence = floatingMenu.querySelector('#chkRemoveSentence');
   const chkExplainText = floatingMenu.querySelector('#chkExplainText');
 
-  chrome.storage.sync.get('checkboxStates', (data) => {
+  // Заменяем chrome.storage.sync.get с колбэком на await browser.storage.sync.get
+  try {
+    const data = await browser.storage.sync.get('checkboxStates');
     const states = data.checkboxStates || {};
     chkRemoveWord.checked = !!states.removeWord;
     chkRemoveSentence.checked = !!states.removeSentence;
     chkExplainText.checked = !!states.explainText;
-  });
+  } catch (e) {
+      console.error("Error getting checkbox states:", e);
+  }
+
 
   chkRemoveWord.addEventListener('change', () => {
     if (chkRemoveWord.checked) {
@@ -190,14 +199,18 @@ function createFloatingMenu() {
   });
 }
 
-function saveCheckboxStates(removeWord, removeSentence, explainText) {
+async function saveCheckboxStates(removeWord, removeSentence, explainText) {
   const states = { removeWord, removeSentence, explainText };
-  chrome.storage.sync.set({ checkboxStates: states });
+  // Заменяем chrome.storage.sync.set на await browser.storage.sync.set
+  try {
+    await browser.storage.sync.set({ checkboxStates: states });
+  } catch (e) {
+    console.error("Error saving checkbox states:", e);
+  }
 }
 
 function showFloatingMenu() {
   if (!floatingMenu || !menuBtn) return;
-
   const rect = menuBtn.getBoundingClientRect();
   floatingMenu.style.top = `${window.scrollY + rect.bottom + 6}px`;
   floatingMenu.style.left = `${window.scrollX + rect.left}px`;
@@ -205,29 +218,22 @@ function showFloatingMenu() {
 }
 
 function hideFloatingMenu() {
-  if (floatingMenu) {
-    floatingMenu.style.display = 'none';
-  }
+  if (floatingMenu) floatingMenu.style.display = 'none';
 }
 
 function showFloatingButton() {
   if (!showFloatingBtn) return hideFloatingButton();
-
   const selection = window.getSelection();
   if (!selection || selection.isCollapsed || !selection.toString().trim()) {
     return hideFloatingButton();
   }
-
   const range = selection.getRangeAt(0);
   const rect = range.getBoundingClientRect();
   if (!rect || rect.width === 0 || rect.height === 0) return hideFloatingButton();
-
   createFloatingButton();
-
   floatingBtn.style.top = `${window.scrollY + rect.top - floatingBtn.offsetHeight - 8}px`;
   floatingBtn.style.left = `${window.scrollX + rect.right - floatingBtn.offsetWidth - 28}px`;
   floatingBtn.style.opacity = '1';
-
   menuBtn.style.top = floatingBtn.style.top;
   menuBtn.style.left = `${window.scrollX + rect.right - menuBtn.offsetWidth}px`;
   menuBtn.style.opacity = '1';
@@ -260,6 +266,7 @@ document.addEventListener('mousedown', (e) => {
     hideFloatingButton();
   }
 });
+
 document.querySelectorAll('.prompt-toggle').forEach(button => {
   button.addEventListener('click', () => {
     const textarea = button.nextElementSibling;
@@ -267,6 +274,12 @@ document.querySelectorAll('.prompt-toggle').forEach(button => {
   });
 });
 
-chrome.storage.sync.get('showFloatingBtn', (res) => {
-  showFloatingBtn = typeof res.showFloatingBtn === 'boolean' ? res.showFloatingBtn : true;
-});
+(async () => {
+  try {
+    const res = await browser.storage.sync.get('showFloatingBtn');
+    showFloatingBtn = typeof res.showFloatingBtn === 'boolean' ? res.showFloatingBtn : true;
+  } catch (e) {
+    console.error("Error getting 'showFloatingBtn' setting:", e);
+    showFloatingBtn = true;
+  }
+})();

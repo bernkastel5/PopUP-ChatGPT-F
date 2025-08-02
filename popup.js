@@ -5,10 +5,6 @@ document.querySelectorAll('.prompt-toggle').forEach(button => {
   });
 });
 
-chrome.storage.sync.get('showFloatingBtn', (res) => {
-  showFloatingBtn = typeof res.showFloatingBtn === 'boolean' ? res.showFloatingBtn : true;
-});
-
 const promptTextarea = document.getElementById('prompt');
 const promptRemoveWordTextarea = document.getElementById('promptRemoveWord');
 const promptRemoveSentenceTextarea = document.getElementById('promptRemoveSentence');
@@ -48,11 +44,11 @@ const defaultPromptExplainText = '{selectedWord}\nAnalyze the text: explain its 
 
 
 function toggleCustomUrlInputs(selectedService) {
-  document.getElementById('deepseekUrlContainer').style.display = 
+  document.getElementById('deepseekUrlContainer').style.display =
     selectedService === 'deepseek' ? 'block' : 'none';
-  document.getElementById('chatgptUrlContainer').style.display = 
+  document.getElementById('chatgptUrlContainer').style.display =
     selectedService === 'chatgpt' ? 'block' : 'none';
-  document.getElementById('anotherUrlContainer').style.display = 
+  document.getElementById('anotherUrlContainer').style.display =
     selectedService === 'another' ? 'block' : 'none';
 }
 
@@ -72,83 +68,76 @@ function setFields(data) {
 
   const selectedService = data[SELECTED_SERVICE_KEY] || 'chatgpt';
   document.querySelector(`input[name="selectedService"][value="${selectedService}"]`).checked = true;
-  
+
   deepseekUrlInput.value = data[DEEPSEEK_URL_KEY] || '';
   chatgptUrlInput.value = data[CHATGPT_URL_KEY] || '';
   anotherUrlInput.value = data[ANOTHER_URL_KEY] || '';
-  
+
   toggleCustomUrlInputs(selectedService);
 }
 
-function loadSettings() {
-  chrome.storage.sync.get([
-    STORAGE_KEY,
-    CHECKBOX_KEY,
-    FLOATING_BTN_KEY,
-    PROMPT_REMOVE_WORD_KEY,
-    PROMPT_REMOVE_SENTENCE_KEY,
-    PROMPT_EXPLAIN_SENTENCE_KEY,
-    PROMPT_EXPLAIN_TEXT_KEY,
-    SELECTED_SERVICE_KEY,
-    DEEPSEEK_URL_KEY,
-    CHATGPT_URL_KEY,
-    ANOTHER_URL_KEY
-  ], (data) => {
+// `loadSettings` становится асинхронной ---
+async function loadSettings() {
+  try {
+    const data = await browser.storage.sync.get([
+      STORAGE_KEY, CHECKBOX_KEY, FLOATING_BTN_KEY, PROMPT_REMOVE_WORD_KEY,
+      PROMPT_REMOVE_SENTENCE_KEY, PROMPT_EXPLAIN_SENTENCE_KEY, PROMPT_EXPLAIN_TEXT_KEY,
+      SELECTED_SERVICE_KEY, DEEPSEEK_URL_KEY, CHATGPT_URL_KEY, ANOTHER_URL_KEY
+    ]);
     setFields(data);
-  });
+  } catch (e) {
+    console.error("Error loading settings:", e);
+  }
 }
 
-function saveSettings() {
-  const promptText = promptTextarea.value.trim();
-  const promptRemoveWord = promptRemoveWordTextarea.value.trim();
-  const promptRemoveSentence = promptRemoveSentenceTextarea.value.trim();
-  const promptExplainSentence = promptExplainSentenceTextarea.value.trim();
-  const promptExplainText = promptExplainTextTextarea.value.trim();
-
-  const checkboxStates = {
-    removeSentence: removeSentenceCheckbox.checked,
-    removeWord: removeWordCheckbox.checked,
-    explainSentence: explainSentenceCheckbox.checked,
-    explainText: explainTextCheckbox.checked
+// `saveSettings` становится асинхронной ---
+async function saveSettings() {
+  const settingsToSave = {
+    [STORAGE_KEY]: promptTextarea.value.trim(),
+    [CHECKBOX_KEY]: {
+      removeSentence: removeSentenceCheckbox.checked,
+      removeWord: removeWordCheckbox.checked,
+      explainSentence: explainSentenceCheckbox.checked,
+      explainText: explainTextCheckbox.checked
+    },
+    [FLOATING_BTN_KEY]: showFloatingBtnCheckbox.checked,
+    [PROMPT_REMOVE_WORD_KEY]: promptRemoveWordTextarea.value.trim(),
+    [PROMPT_REMOVE_SENTENCE_KEY]: promptRemoveSentenceTextarea.value.trim(),
+    [PROMPT_EXPLAIN_SENTENCE_KEY]: promptExplainSentenceTextarea.value.trim(),
+    [PROMPT_EXPLAIN_TEXT_KEY]: promptExplainTextTextarea.value.trim(),
+    [SELECTED_SERVICE_KEY]: document.querySelector('input[name="selectedService"]:checked').value,
+    [DEEPSEEK_URL_KEY]: deepseekUrlInput.value.trim(),
+    [CHATGPT_URL_KEY]: chatgptUrlInput.value.trim(),
+    [ANOTHER_URL_KEY]: anotherUrlInput.value.trim()
   };
 
-  const showFloatingBtn = showFloatingBtnCheckbox.checked;
-  const selectedService = document.querySelector('input[name="selectedService"]:checked').value;
-  const deepseekUrl = deepseekUrlInput.value.trim();
-  const chatgptUrl = chatgptUrlInput.value.trim();
-  const anotherUrl = anotherUrlInput.value.trim();
+  try {
+    await browser.storage.sync.set(settingsToSave);
 
-  chrome.storage.sync.set({
-    [STORAGE_KEY]: promptText,
-    [CHECKBOX_KEY]: checkboxStates,
-    [FLOATING_BTN_KEY]: showFloatingBtn,
-    [PROMPT_REMOVE_WORD_KEY]: promptRemoveWord,
-    [PROMPT_REMOVE_SENTENCE_KEY]: promptRemoveSentence,
-    [PROMPT_EXPLAIN_SENTENCE_KEY]: promptExplainSentence,
-    [PROMPT_EXPLAIN_TEXT_KEY]: promptExplainText,
-    [SELECTED_SERVICE_KEY]: selectedService,
-    [DEEPSEEK_URL_KEY]: deepseekUrl,
-    [CHATGPT_URL_KEY]: chatgptUrl,
-    [ANOTHER_URL_KEY]: anotherUrl
-  }, () => {
     statusDiv.textContent = 'Сохранено!';
     setTimeout(() => (statusDiv.textContent = ''), 1500);
 
-    chrome.tabs.query({}, (tabs) => {
-      for (const tab of tabs) {
-        if (tab.url && tab.url.startsWith('http')) {
-          chrome.tabs.sendMessage(tab.id, {
-            action: 'updateShowFloatingBtn',
-            show: showFloatingBtn
-          }, () => {});
+    const tabs = await browser.tabs.query({ url: "<all_urls>" });
+    for (const tab of tabs) {
+        try {
+            await browser.tabs.sendMessage(tab.id, {
+                action: 'updateShowFloatingBtn',
+                show: settingsToSave[FLOATING_BTN_KEY]
+            });
+        } catch (e) {
         }
-      }
-    });
-  });
+    }
+
+  } catch (e) {
+    console.error("Error saving settings:", e);
+    statusDiv.textContent = 'Ошибка сохранения!';
+    setTimeout(() => (statusDiv.textContent = ''), 1500);
+  }
 }
 
-function resetSettings() {
-  chrome.storage.sync.set({
+// `resetSettings` становится асинхронной ---
+async function resetSettings() {
+  const defaultSettings = {
     [STORAGE_KEY]: defaultPrompt,
     [CHECKBOX_KEY]: { removeSentence: false, removeWord: false, explainSentence: false, explainText: false },
     [FLOATING_BTN_KEY]: true,
@@ -160,12 +149,18 @@ function resetSettings() {
     [DEEPSEEK_URL_KEY]: '',
     [CHATGPT_URL_KEY]: '',
     [ANOTHER_URL_KEY]: ''
-  }, () => {
-    loadSettings();
-    statusDiv.textContent = 'Промпты сброшены!';
+  };
+
+  try {
+    await browser.storage.sync.set(defaultSettings);
+    await loadSettings();
+    statusDiv.textContent = 'Настройки сброшены!';
     setTimeout(() => (statusDiv.textContent = ''), 1500);
-  });
+  } catch (e) {
+    console.error("Error resetting settings:", e);
+  }
 }
+
 
 removeSentenceCheckbox.addEventListener('change', () => {
   if (removeSentenceCheckbox.checked) {
@@ -207,10 +202,11 @@ document.querySelectorAll('input[name="selectedService"]').forEach(radio => {
 
 saveBtn.addEventListener('click', saveSettings);
 resetBtn.addEventListener('click', resetSettings);
-window.addEventListener('load', loadSettings);
 
 const promptPopup = document.getElementById('promptPopup');
 const promptHeader = document.getElementById('togglePromptsBtn');
 promptHeader.addEventListener('click', () => {
   promptPopup.classList.toggle('open');
 });
+
+document.addEventListener('DOMContentLoaded', loadSettings);
